@@ -171,6 +171,18 @@ namespace NetResVM.Web.Controllers
                     TempData["ErrorMessage"] = $"{_localizer["LabWithIDNotFound"].Value} (ID: {labId})";
                     return RedirectToAction("LabList", "Platform", new { serverId = serverId });
                 }
+
+                if (labInfoResult.Lab.Topology == null)
+                {
+                    try
+                    {
+                        labInfoResult.Lab.Topology = await adapter.GetLabTopologyAsync(serverId, labId);
+                    }
+                    catch (Exception topoEx)
+                    {
+                        _logger.LogWarning($"PlatformController.LabInfo - Failed to load topology preview for serverId {serverId}, labId {labId}: {topoEx.Message}");
+                    }
+                }
                 int currentUserId = _userService.GetUserId(User.Identity.Name);
                 var owned = _userLabOwnership.IsLabAlreadyOwned(currentUserId, serverId, labId);
 

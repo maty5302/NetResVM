@@ -3,12 +3,14 @@
     ViewData["Title"] = Localizer["MyLabLayout"];
 }
 
-<h1 class="mb-0">@ViewData["Title"]</h1>
-<hr class="mt-2 mb-4" />
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2 mb-3">
+    <h1 class="mb-0">@ViewData["Title"]</h1>
+</div>
+<hr class="mb-4" />
 
 @if (Model != null && Model.Count > 0)
 {
-    <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-4 g-4">
+    <div class="row g-4">
         @foreach (var item in Model)
         {
             var serverId = item.ServerId;
@@ -17,7 +19,7 @@
             string status = (lab.Status ?? "").ToLower();
             string badgeClass = status switch
             {
-                "started" or "running" => "bg-success",
+                "started" or "running" or "booted" => "bg-success",
                 "stopped" => "bg-danger",
                 "unknown" => "bg-warning text-dark",
                 _ => "bg-secondary"
@@ -25,58 +27,60 @@
 
             string statusText = status switch
             {
-                "started" or "running" => Localizer["StartedState"].Value,
+                "started" or "running" or "booted" => Localizer["StartedState"].Value,
                 "stopped" => Localizer["StoppedState"].Value,
                 _ => lab.Status ?? "Unknown"
             };
 
-            <div class="col">
-                <div class="card shadow-sm h-100 border-0">
-                    <div class="card-body d-flex flex-column p-4">
-                        <div class="d-flex justify-content-between align-items-start mb-2 gap-2">
-                            <a href="@Url.Action("LabInfo", "Platform", new { serverId = serverId, labId = lab.Id })" class="text-decoration-none text-body flex-grow-1">
-                                <h5 class="card-title fw-bold mb-0 text-truncate" title="@lab.Name">@lab.Name</h5>
-                            </a>
-                            <span class="badge @badgeClass">@statusText</span>
-                        </div>
+            <div class="col-lg-3 col-md-4 col-sm-6 d-flex">
+                <div class="card shadow-sm flex-fill d-flex flex-column">
+                    <div class="card-body d-flex flex-column">
+                        <a href="@Url.Action("LabInfo", "Platform", new { serverId = serverId, labId = lab.Id })" class="text-decoration-none text-body">
+                            <h5 class="card-title mb-0 text-truncate" title="@lab.Name">@lab.Name</h5>
+                        </a>
 
-                        <p class="card-text text-body-secondary small mb-3 flex-grow-1">
-                            @if (!string.IsNullOrEmpty(lab.Description))
-                            {
-                                <span class="d-block text-truncate" title="@lab.Description">@lab.Description</span>
-                            }
-                            else
-                            {
-                                <span class="fst-italic text-truncate d-block">@lab.Id</span>
-                            }
-                        </p>
+                        <hr class="my-2" />
 
-                        @if (lab.Metadata != null)
-                        {
-                            <div class="small text-body-secondary mb-3">
+                        <div class="my-1 d-flex flex-column gap-1 small text-muted">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <span>@Localizer["State"]:</span>
+                                <span class="badge @badgeClass">@statusText</span>
+                            </div>
+
+                            @if (lab.Metadata != null)
+                            {
+                                @if (lab.Metadata.TryGetValue("NodeCount", out var nodeCount) && !string.IsNullOrEmpty(nodeCount))
+                                {
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <span>@Localizer["NodesCount"]:</span>
+                                        <span class="text-body fw-semibold">@nodeCount</span>
+                                    </div>
+                                }
                                 @if (lab.Metadata.TryGetValue("LastModified", out var lastMod) && !string.IsNullOrEmpty(lastMod))
                                 {
-                                    <div class="text-truncate mb-1">
-                                        <i class="bi bi-clock me-1 text-muted"></i>@lastMod
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <span>@Localizer["ModifiedLab"]:</span>
+                                        <span class="text-body">@lastMod</span>
                                     </div>
                                 }
                                 @if (lab.Metadata.TryGetValue("Filename", out var filename) && !string.IsNullOrEmpty(filename))
                                 {
-                                    <div class="text-truncate">
-                                        <i class="bi bi-file-earmark me-1 text-muted"></i>@filename
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <span>File:</span>
+                                        <span class="text-body text-truncate ms-2" title="@filename">@filename</span>
                                     </div>
                                 }
-                            </div>
-                        }
+                            }
+                        </div>
 
-                        <div class="d-flex gap-2 pt-3 border-top mt-auto">
-                            <a href="@Url.Action("LabInfo", "Platform", new { serverId = serverId, labId = lab.Id })" class="btn btn-sm btn-primary flex-grow-1">
-                                <i class="bi bi-box-arrow-in-right me-1"></i> @Localizer["LabInfo"]
+                        <div class="d-flex gap-2 pt-3 mt-auto">
+                            <a href="@Url.Action("LabInfo", "Platform", new { serverId = serverId, labId = lab.Id })" class="btn btn-primary flex-grow-1">
+                                @Localizer["LabInfo"]
                             </a>
                             <form method="post" class="m-0">
                                 @Html.AntiForgeryToken()
                                 <button type="submit"
-                                        class="btn btn-sm btn-outline-danger"
+                                        class="btn btn-outline-danger"
                                         title="@Localizer["RemoveOwnership"]"
                                         onclick="return confirm('@Localizer["ConfirmRemoveOwnership"]');"
                                         formaction="@Url.Action("RemoveOwnership", "User", new { serverId = serverId, labId = lab.Id })">

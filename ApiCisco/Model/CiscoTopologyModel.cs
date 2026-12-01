@@ -8,11 +8,20 @@ namespace ApiCisco.Model
     /// </summary>
     public class CiscoTopologyModel
     {
+        [JsonPropertyName("lab")]
+        public CiscoTopologyLabModel? Lab { get; set; }
+
         [JsonPropertyName("nodes")]
         public List<CiscoTopologyNodeModel> Nodes { get; set; } = new();
 
         [JsonPropertyName("links")]
         public List<CiscoTopologyLinkModel> Links { get; set; } = new();
+    }
+
+    public class CiscoTopologyLabModel
+    {
+        [JsonPropertyName("state")]
+        public string? State { get; set; }
     }
 
     public class CiscoTopologyNodeModel

@@ -54,6 +54,24 @@ public interface IVirtualizationAdapter
     /// <param name="labId">The unique identifier of the lab to retrieve information for.</param>
     /// <returns>A task that represents the asynchronous operation. The result contains a tuple with the lab information as a <see cref="LabDTO"/> object, or <see langword="null"/> if the lab is not found, and a message describing the result.</returns>
     Task<(LabDTO? Lab, string Message)> GetLabInfoAsync(int serverId, string labId);
+
+    /// <summary>
+    /// Asynchronously retrieves the visual topology (nodes, links, and precomputed SVG viewport)
+    /// for the specified lab on the given server.
+    /// </summary>
+    /// <remarks>
+    /// Platform adapters should map their platform-specific topology payload into <see cref="TopologyNodeInput"/> and
+    /// <see cref="TopologyLinkInput"/> collections and delegate layout/SVG computation to
+    /// <see cref="Services.LabTopologyBuilder.Build"/>. Platforms that do not expose topology data may return
+    /// <see langword="null"/>.
+    /// </remarks>
+    /// <param name="serverId">The unique identifier of the server hosting the lab.</param>
+    /// <param name="labId">The unique identifier of the lab whose topology is to be retrieved.</param>
+    /// <returns>
+    /// A <see cref="LabTopologyDTO"/> ready for SVG preview rendering, or <see langword="null"/> if the topology
+    /// cannot be retrieved or is not supported by the platform.
+    /// </returns>
+    Task<LabTopologyDTO?> GetLabTopologyAsync(int serverId, string labId);
     
     /// <summary>
     /// Imports laboratory data from the specified file content to the server identified by the given server ID.

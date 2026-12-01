@@ -1,4 +1,4 @@
-﻿namespace BusinessLayer.DTOs
+namespace BusinessLayer.DTOs
 {
     /// <summary>
     /// Represents a data transfer object for a laboratory, containing identifying information, descriptive details,
@@ -30,5 +30,10 @@
         /// <remarks>Keys are case-sensitive. Use this property to store additional information relevant
         /// to the instance, such as custom attributes or descriptive data.</remarks>
         public Dictionary<string, string> Metadata { get; set; } = new Dictionary<string, string>();
+
+        /// <summary>
+        /// Gets or sets the optional visual topology structure (nodes, links, annotations) for previewing the lab layout.
+        /// </summary>
+        public LabTopologyDTO? Topology { get; set; }
     }
 }

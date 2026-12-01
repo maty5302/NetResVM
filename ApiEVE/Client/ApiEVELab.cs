@@ -43,6 +43,42 @@ namespace ApiEVE.Client
         }
 
         /// <summary>
+        /// Retrieves the connection topology (links between nodes and networks) for a specific lab in JSON format.
+        /// </summary>
+        /// <param name="client">An authenticated <see cref="ApiEVEHttpClient"/> instance.</param>
+        /// <param name="labName">The path/name of the lab whose topology should be retrieved.</param>
+        /// <returns>A JSON string containing the lab topology, or <see langword="null"/> if the request fails.</returns>
+        public async Task<string?> GetLabTopology(ApiEVEHttpClient client, string labName)
+        {
+            var cleanLab = labName.Trim().TrimStart('/');
+            var url = $"{client.Url}labs/{cleanLab}/topology";
+            var response = await client.Client.GetAsync(url);
+            if (response.IsSuccessStatusCode)
+            {
+                return await response.Content.ReadAsStringAsync();
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Retrieves all networks (bridges, clouds, pnets) defined in a specific lab in JSON format.
+        /// </summary>
+        /// <param name="client">An authenticated <see cref="ApiEVEHttpClient"/> instance.</param>
+        /// <param name="labName">The path/name of the lab whose networks should be retrieved.</param>
+        /// <returns>A JSON string containing the lab networks, or <see langword="null"/> if the request fails.</returns>
+        public async Task<string?> GetLabNetworks(ApiEVEHttpClient client, string labName)
+        {
+            var cleanLab = labName.Trim().TrimStart('/');
+            var url = $"{client.Url}labs/{cleanLab}/networks";
+            var response = await client.Client.GetAsync(url);
+            if (response.IsSuccessStatusCode)
+            {
+                return await response.Content.ReadAsStringAsync();
+            }
+            return null;
+        }
+
+        /// <summary>
         /// Exports a lab's data to a downloadable link.
         /// </summary>
         /// <param name="client">An authenticated <see cref="ApiEVEHttpClient"/> instance.</param>

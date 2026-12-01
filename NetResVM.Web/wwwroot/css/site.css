@@ -87,6 +87,11 @@ body {
     transition: padding-right 0.25s ease-in-out;
 }
 
+.footer,
+.ai-side-panel-footer {
+    min-height: 60px;
+}
+
 .ai-side-panel {
     position: fixed;
     top: 0;

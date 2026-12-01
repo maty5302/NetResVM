@@ -6,11 +6,13 @@ using BusinessLayer.Interface;
 using BusinessLayer.Services;
 using Microsoft.AspNetCore.Http;
 using SimpleLogger;
+using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 namespace ApiEVE;
 
 /// <summary>
@@ -333,6 +335,395 @@ public class EveNGAdapter : IVirtualizationAdapter
             _logger.LogError($"EveAdapter - GetLabInfoAsync - Unexpected Error: {ex.Message}");
             return (null, "An unexpected error occurred while fetching lab info.");
         }
+    }
+
+    /// <summary>
+    /// Asynchronously retrieves the visual topology (nodes, visible networks/clouds, links, and precomputed SVG viewport)
+    /// for the specified lab on the EVE-NG server.
+    /// </summary>
+    public async Task<LabTopologyDTO?> GetLabTopologyAsync(int serverId, string labId)
+    {
+        try
+        {
+            if (!IsAuthenticatedFor(serverId))
+            {
+                var authResult = await AuthenticateAsync(serverId);
+                if (!authResult.Valid || _httpClient == null)
+                {
+                    _logger.LogError($"EveAdapter - GetLabTopologyAsync - Authentication failed: {authResult.Message}");
+                    return null;
+                }
+            }
+
+            var nodesTask = _apiLabNode.GetAllNodes(_httpClient, labId);
+            var networksTask = _apiLab.GetLabNetworks(_httpClient, labId);
+            var topologyTask = _apiLab.GetLabTopology(_httpClient, labId);
+
+            await Task.WhenAll(nodesTask, networksTask, topologyTask);
+
+            var nodesResult = await nodesTask;
+            var networksJson = await networksTask;
+            var topologyJson = await topologyTask;
+
+            return ParseTopologyJson(nodesResult.nodes, networksJson, topologyJson);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning($"EveAdapter - Failed to load topology preview for lab {labId}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Deserializuje JSON odpovědi EVE-NG (<c>/nodes</c>, <c>/networks</c>, <c>/topology</c>)
+    /// a sestaví jednotný <see cref="LabTopologyDTO"/> pomocí sdíleného <see cref="LabTopologyBuilder"/>.
+    /// </summary>
+    public static LabTopologyDTO? ParseTopologyJson(string? nodesJson, string? networksJson, string? topologyJson)
+    {
+        if (string.IsNullOrWhiteSpace(nodesJson))
+            return null;
+
+        try
+        {
+            var jsonOptions = new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+                NumberHandling = JsonNumberHandling.AllowReadingFromString
+            };
+
+            var nodeInputs = new List<TopologyNodeInput>();
+            var visibleNodeLookup = new Dictionary<string, TopologyNodeInput>(StringComparer.OrdinalIgnoreCase);
+
+            // 1. Uzly laboratoře (/nodes)
+            using (var nodesDoc = JsonDocument.Parse(nodesJson))
+            {
+                if (nodesDoc.RootElement.TryGetProperty("data", out var nodesData) &&
+                    nodesData.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var prop in nodesData.EnumerateObject())
+                    {
+                        var node = JsonSerializer.Deserialize<EveTopologyNodeModel>(prop.Value.GetRawText(), jsonOptions);
+                        if (node == null)
+                            continue;
+
+                        string rawId = node.Id > 0 ? node.Id.ToString(CultureInfo.InvariantCulture) : prop.Name;
+                        string canonicalId = $"node{rawId}";
+                        string definition = !string.IsNullOrWhiteSpace(node.Template)
+                            ? node.Template
+                            : (!string.IsNullOrWhiteSpace(node.Type) ? node.Type : (node.Image ?? string.Empty));
+                        string typeHint = $"{node.Icon} {node.Image}".Trim();
+
+                        var input = new TopologyNodeInput
+                        {
+                            Id = canonicalId,
+                            Label = string.IsNullOrWhiteSpace(node.Name) ? canonicalId : node.Name,
+                            NodeDefinition = definition,
+                            TypeHint = typeHint,
+                            State = node.Status == 2 ? "RUNNING" : "STOPPED",
+                            X = ParseEveCoordinate(node.Left),
+                            Y = ParseEveCoordinate(node.Top)
+                        };
+
+                        nodeInputs.Add(input);
+                        visibleNodeLookup[canonicalId] = input;
+                    }
+                }
+            }
+
+            if (nodeInputs.Count == 0)
+                return null;
+
+            // 2. Sítě a cloudy (/networks) – viditelné přidáme na plátno, neviditelné (visibility == 0) uchováme pro případné sloučení P2P spojů
+            var hiddenNetworks = new Dictionary<string, EveTopologyNetworkModel>(StringComparer.OrdinalIgnoreCase);
+
+            if (!string.IsNullOrWhiteSpace(networksJson))
+            {
+                try
+                {
+                    using var networksDoc = JsonDocument.Parse(networksJson);
+                    if (networksDoc.RootElement.TryGetProperty("data", out var netsData) &&
+                        netsData.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var prop in netsData.EnumerateObject())
+                        {
+                            var net = JsonSerializer.Deserialize<EveTopologyNetworkModel>(prop.Value.GetRawText(), jsonOptions);
+                            if (net == null)
+                                continue;
+
+                            string rawId = net.Id > 0 ? net.Id.ToString(CultureInfo.InvariantCulture) : prop.Name;
+                            string canonicalId = $"network{rawId}";
+
+                            if (IsEveNetworkVisible(net.Visibility))
+                            {
+                                string netType = net.Type ?? "bridge";
+                                string category = ClassifyEveNetwork(netType, net.Icon);
+
+                                var netNode = new TopologyNodeInput
+                                {
+                                    Id = canonicalId,
+                                    Label = string.IsNullOrWhiteSpace(net.Name) ? $"Net{rawId}" : net.Name,
+                                    NodeDefinition = netType,
+                                    TypeHint = net.Icon,
+                                    CategoryOverride = category,
+                                    State = "NETWORK",
+                                    X = ParseEveCoordinate(net.Left),
+                                    Y = ParseEveCoordinate(net.Top)
+                                };
+
+                                nodeInputs.Add(netNode);
+                                visibleNodeLookup[canonicalId] = netNode;
+                            }
+                            else
+                            {
+                                hiddenNetworks[canonicalId] = net;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Sítě jsou volitelné – pokračujeme s uzly a spoji
+                }
+            }
+
+            // 3. Spoje (/topology)
+            var linkInputs = new List<TopologyLinkInput>();
+            var hiddenNetAttachments = new Dictionary<string, List<(string NodeId, string InterfaceLabel)>>(StringComparer.OrdinalIgnoreCase);
+
+            if (!string.IsNullOrWhiteSpace(topologyJson))
+            {
+                try
+                {
+                    using var topoDoc = JsonDocument.Parse(topologyJson);
+                    if (topoDoc.RootElement.TryGetProperty("data", out var topoData))
+                    {
+                        var rawLinks = new List<EveTopologyLinkModel>();
+                        if (topoData.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var item in topoData.EnumerateArray())
+                            {
+                                var link = JsonSerializer.Deserialize<EveTopologyLinkModel>(item.GetRawText(), jsonOptions);
+                                if (link != null)
+                                    rawLinks.Add(link);
+                            }
+                        }
+                        else if (topoData.ValueKind == JsonValueKind.Object)
+                        {
+                            foreach (var prop in topoData.EnumerateObject())
+                            {
+                                var link = JsonSerializer.Deserialize<EveTopologyLinkModel>(prop.Value.GetRawText(), jsonOptions);
+                                if (link != null)
+                                    rawLinks.Add(link);
+                            }
+                        }
+
+                        int linkIndex = 0;
+                        foreach (var link in rawLinks)
+                        {
+                            string srcId = NormalizeEveEndpointId(link.Source, link.SourceType);
+                            string dstId = NormalizeEveEndpointId(link.Destination, link.DestinationType);
+
+                            if (string.IsNullOrEmpty(srcId) || string.IsNullOrEmpty(dstId))
+                                continue;
+
+                            bool srcVisible = visibleNodeLookup.ContainsKey(srcId);
+                            bool dstVisible = visibleNodeLookup.ContainsKey(dstId);
+
+                            if (srcVisible && dstVisible)
+                            {
+                                linkInputs.Add(new TopologyLinkInput
+                                {
+                                    Id = $"eve-l{linkIndex++}",
+                                    SourceNodeId = srcId,
+                                    TargetNodeId = dstId,
+                                    SourceInterfaceLabel = link.SourceLabel,
+                                    TargetInterfaceLabel = link.DestinationLabel
+                                });
+                            }
+                            else if (srcVisible && IsEveNetworkEndpoint(dstId, link.DestinationType))
+                            {
+                                if (!hiddenNetAttachments.TryGetValue(dstId, out var list))
+                                {
+                                    list = new List<(string, string)>();
+                                    hiddenNetAttachments[dstId] = list;
+                                }
+                                list.Add((srcId, link.SourceLabel ?? string.Empty));
+                            }
+                            else if (dstVisible && IsEveNetworkEndpoint(srcId, link.SourceType))
+                            {
+                                if (!hiddenNetAttachments.TryGetValue(srcId, out var list))
+                                {
+                                    list = new List<(string, string)>();
+                                    hiddenNetAttachments[srcId] = list;
+                                }
+                                list.Add((dstId, link.DestinationLabel ?? string.Empty));
+                            }
+                        }
+
+                        // Pokud EVE vrátil spoje přes neviditelný bridge (visibility == 0), sloučíme 2 koncové uzly do přímé linky;
+                        // u 3+ uzlů vytvoříme uzel sítě ve středu připojených zařízení.
+                        foreach (var (hiddenNetId, attachments) in hiddenNetAttachments)
+                        {
+                            if (attachments.Count == 2)
+                            {
+                                linkInputs.Add(new TopologyLinkInput
+                                {
+                                    Id = $"eve-p2p-{hiddenNetId}",
+                                    SourceNodeId = attachments[0].NodeId,
+                                    TargetNodeId = attachments[1].NodeId,
+                                    SourceInterfaceLabel = attachments[0].InterfaceLabel,
+                                    TargetInterfaceLabel = attachments[1].InterfaceLabel
+                                });
+                            }
+                            else if (attachments.Count >= 3)
+                            {
+                                hiddenNetworks.TryGetValue(hiddenNetId, out var meta);
+                                double x = meta != null ? ParseEveCoordinate(meta.Left) : 0;
+                                double y = meta != null ? ParseEveCoordinate(meta.Top) : 0;
+
+                                if (Math.Abs(x) < 0.01 && Math.Abs(y) < 0.01)
+                                {
+                                    var attachedNodes = attachments
+                                        .Select(a => visibleNodeLookup.TryGetValue(a.NodeId, out var n) ? n : null)
+                                        .Where(n => n != null)
+                                        .ToList();
+                                    if (attachedNodes.Count > 0)
+                                    {
+                                        x = attachedNodes.Average(n => n!.X);
+                                        y = attachedNodes.Average(n => n!.Y);
+                                    }
+                                }
+
+                                string netType = meta?.Type ?? "bridge";
+                                var hubNode = new TopologyNodeInput
+                                {
+                                    Id = hiddenNetId,
+                                    Label = string.IsNullOrWhiteSpace(meta?.Name) ? hiddenNetId : meta.Name,
+                                    NodeDefinition = netType,
+                                    CategoryOverride = ClassifyEveNetwork(netType, meta?.Icon),
+                                    State = "NETWORK",
+                                    X = x,
+                                    Y = y
+                                };
+
+                                nodeInputs.Add(hubNode);
+                                visibleNodeLookup[hiddenNetId] = hubNode;
+
+                                foreach (var att in attachments)
+                                {
+                                    linkInputs.Add(new TopologyLinkInput
+                                    {
+                                        Id = $"eve-hub-{linkIndex++}",
+                                        SourceNodeId = att.NodeId,
+                                        TargetNodeId = hiddenNetId,
+                                        SourceInterfaceLabel = att.InterfaceLabel,
+                                        TargetInterfaceLabel = string.Empty
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Chyba v /topology nezabrání vykreslení alespoň uzlů
+                }
+            }
+
+            return LabTopologyBuilder.Build(nodeInputs, linkInputs);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string NormalizeEveEndpointId(string? endpoint, string? endpointType)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint))
+            return string.Empty;
+
+        string trimmed = endpoint.Trim();
+        string type = (endpointType ?? string.Empty).Trim().ToLowerInvariant();
+
+        if (type == "node" && !trimmed.StartsWith("node", StringComparison.OrdinalIgnoreCase))
+            return $"node{trimmed}";
+
+        if (type == "network" && !trimmed.StartsWith("network", StringComparison.OrdinalIgnoreCase))
+            return $"network{trimmed}";
+
+        return trimmed;
+    }
+
+    private static bool IsEveNetworkEndpoint(string normalizedId, string? endpointType)
+    {
+        return string.Equals(endpointType, "network", StringComparison.OrdinalIgnoreCase)
+            || normalizedId.StartsWith("network", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ClassifyEveNetwork(string? netType, string? icon)
+    {
+        string combined = $"{netType ?? string.Empty} {icon ?? string.Empty}".ToLowerInvariant();
+        if (combined.Contains("pnet") || combined.Contains("cloud") || combined.Contains("external") || combined.Contains("nat"))
+            return "cloud";
+
+        return "network";
+    }
+
+    private static bool IsEveNetworkVisible(JsonElement visibility)
+    {
+        return visibility.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Number => visibility.TryGetInt32(out int intVal)
+                ? intVal != 0
+                : Math.Abs(visibility.GetDouble()) > 0.0001,
+            JsonValueKind.String => ParseVisibilityString(visibility.GetString()),
+            _ => false
+        };
+    }
+
+    private static bool ParseVisibilityString(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        string s = raw.Trim();
+        if (bool.TryParse(s, out bool b))
+            return b;
+        if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int i))
+            return i != 0;
+
+        return false;
+    }
+
+    private static double ParseEveCoordinate(JsonElement coordinate)
+    {
+        if (coordinate.ValueKind == JsonValueKind.Number)
+            return coordinate.GetDouble();
+
+        if (coordinate.ValueKind == JsonValueKind.String)
+        {
+            string? raw = coordinate.GetString()?.Trim();
+            if (string.IsNullOrEmpty(raw))
+                return 0;
+
+            if (raw.EndsWith("%", StringComparison.Ordinal))
+            {
+                if (double.TryParse(raw.TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
+                    return pct * 10.0;
+                return 0;
+            }
+
+            if (raw.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+                raw = raw[..^2].Trim();
+
+            if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
+                return value;
+        }
+
+        return 0;
     }
 
     /// <summary>

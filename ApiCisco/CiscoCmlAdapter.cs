@@ -161,7 +161,7 @@ public class CiscoCmlAdapter : IVirtualizationAdapter
     /// <param name="serverId">The unique identifier of the server.</param>
     /// <param name="labId">The unique identifier of the lab.</param>
     /// <returns>
-    /// A tuple containing a <see cref="CiscoLabModel"/> and a message string.
+    /// A tuple containing a <see cref="LabDTO"/> and a message string.
     /// </returns>
     public async Task<(LabDTO? Lab, string Message)> GetLabInfoAsync(int serverId, string labId)
     {
@@ -170,7 +170,7 @@ public class CiscoCmlAdapter : IVirtualizationAdapter
             var authResult = await AuthenticateAsync(serverId);
             if (!authResult.Valid || _httpClient==null)
             {
-                _logger.LogError($"CiscoCmlAdapter - ImportLab - Authentication failed: {authResult.Message}");
+                _logger.LogError($"CiscoCmlAdapter - GetLabInfoAsync - Authentication failed: {authResult.Message}");
                 return (null, authResult.Message);
             }
         }
@@ -232,6 +232,114 @@ public class CiscoCmlAdapter : IVirtualizationAdapter
             return (null, "Internal error occurred.");
         }
     }
+
+    /// <summary>
+    /// Asynchronously retrieves the visual topology (nodes, links, and precomputed SVG viewport)
+    /// for the specified lab on the Cisco CML server.
+    /// </summary>
+    public async Task<LabTopologyDTO?> GetLabTopologyAsync(int serverId, string labId)
+    {
+        if (!IsAuthenticatedFor(serverId))
+        {
+            var authResult = await AuthenticateAsync(serverId);
+            if (!authResult.Valid || _httpClient == null)
+            {
+                _logger.LogError($"CiscoCmlAdapter - GetLabTopologyAsync - Authentication failed: {authResult.Message}");
+                return null;
+            }
+        }
+
+        try
+        {
+            var topologyJson = await _ciscoLab.GetLabTopology(_httpClient, labId);
+            return ParseTopologyJson(topologyJson);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning($"CiscoCmlAdapter - Failed to load topology preview for lab {labId}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Deserializuje JSON topologii z Cisco CML pomocí <see cref="JsonSerializer"/> do <see cref="CiscoTopologyModel"/>
+    /// a převede ji přes sdílený <see cref="LabTopologyBuilder"/> na <see cref="LabTopologyDTO"/>.
+    /// </summary>
+    public static LabTopologyDTO? ParseTopologyJson(string? topologyJson, string fallbackLabState = "STOPPED")
+    {
+        if (string.IsNullOrWhiteSpace(topologyJson))
+            return null;
+
+        try
+        {
+            var options = new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+                NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString
+            };
+
+            var model = JsonSerializer.Deserialize<CiscoTopologyModel>(topologyJson, options);
+            if (model == null || model.Nodes.Count == 0)
+                return null;
+
+            string effectiveFallbackState = !string.IsNullOrWhiteSpace(model.Lab?.State)
+                ? model.Lab.State
+                : fallbackLabState;
+
+            var nodeInputs = new List<TopologyNodeInput>(model.Nodes.Count);
+            var interfaceMap = new Dictionary<string, (string NodeId, string Label)>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var n in model.Nodes)
+            {
+                string state = string.IsNullOrWhiteSpace(n.State) ? effectiveFallbackState : n.State;
+
+                nodeInputs.Add(new TopologyNodeInput
+                {
+                    Id = n.Id,
+                    Label = string.IsNullOrWhiteSpace(n.Label) ? n.Id : n.Label,
+                    NodeDefinition = n.NodeDefinition,
+                    State = state,
+                    X = n.X,
+                    Y = n.Y
+                });
+
+                foreach (var iface in n.Interfaces)
+                {
+                    if (!string.IsNullOrWhiteSpace(iface.Id))
+                        interfaceMap[iface.Id] = (n.Id, iface.Label);
+                }
+            }
+
+            var linkInputs = new List<TopologyLinkInput>(model.Links.Count);
+            foreach (var link in model.Links)
+            {
+                string ifaceA = link.InterfaceA ?? link.I1 ?? string.Empty;
+                string ifaceB = link.InterfaceB ?? link.I2 ?? string.Empty;
+
+                string srcNodeId = link.NodeA ?? (interfaceMap.TryGetValue(ifaceA, out var a) ? a.NodeId : string.Empty);
+                string dstNodeId = link.NodeB ?? (interfaceMap.TryGetValue(ifaceB, out var b) ? b.NodeId : string.Empty);
+
+                string srcLabel = interfaceMap.TryGetValue(ifaceA, out var ma) ? ma.Label : ifaceA;
+                string dstLabel = interfaceMap.TryGetValue(ifaceB, out var mb) ? mb.Label : ifaceB;
+
+                linkInputs.Add(new TopologyLinkInput
+                {
+                    Id = link.Id,
+                    SourceNodeId = srcNodeId,
+                    TargetNodeId = dstNodeId,
+                    SourceInterfaceLabel = srcLabel,
+                    TargetInterfaceLabel = dstLabel
+                });
+            }
+
+            return LabTopologyBuilder.Build(nodeInputs, linkInputs);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Retrieves a list of all available labs on the specified Cisco CML server.
     /// </summary>

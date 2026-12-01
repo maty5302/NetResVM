@@ -1,6 +1,5 @@
 @model BusinessLayer.DTOs.LabDTO
 @{
-    // Název stránky dynamicky podle modelu
     ViewData["Title"] = (Model?.Name ?? "Unknown");
 }
 
@@ -10,175 +9,333 @@
 }
 else
 {
-    <div class="d-flex justify-content-between align-items-center mb-3">
+    string statusUpper = (Model.Status ?? "").ToUpperInvariant();
+    bool isRunning = statusUpper == "STARTED" || statusUpper == "RUNNING" || statusUpper == "BOOTED";
+    bool isStopped = statusUpper == "STOPPED";
+
+    string badgeClass = isRunning ? "bg-success"
+                      : isStopped ? "bg-danger"
+                      : statusUpper == "UNKNOWN" ? "bg-warning text-dark"
+                      : "bg-secondary";
+
+    string statusText = isRunning ? Localizer["StartedState"].Value
+                      : isStopped ? Localizer["StoppedState"].Value
+                      : Localizer["UnknownState"].Value;
+
+    var owners = ViewBag.Owners as IEnumerable<string>;
+
+    @* Hlavička stránky s názvem a tlačítkem zpět *@
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2 mb-3">
         <h1 class="mb-0">@Model.Name</h1>
-        <a class="btn btn-secondary" href="@Url.Action("LabList", "Platform", new { serverId = ViewBag.ServerId })">
-            <i class="bi bi-arrow-left-circle"></i> @Localizer["BackToLabList"]
+        <a class="btn btn-outline-secondary" href="@Url.Action("LabList", "Platform", new { serverId = ViewBag.ServerId })">
+            <i class="bi bi-arrow-left-circle me-1"></i> @Localizer["BackToLabList"]
         </a>
     </div>
-    
-    <hr/>
-    
-    
-    
-    <div class="row mb-4">
-        <div class="col-md-6">
-            <h4>@Localizer["GeneralDetails"]</h4>
-            <p><strong>@Localizer["LabId"]:</strong> @Model.Id</p>
-            <p><strong>@Localizer["LabName"]:</strong> @Model.Name</p>
-            <p>
-                @{
-                    var owners = ViewBag.Owners as IEnumerable<string>;
-                }
-                <strong>@Localizer["LabOwners"]:</strong>
-                @if (owners != null && owners.Any())
-                {
-                    @string.Join(", ", owners)
-                }
-                else
-                {
-                    <span class="text-muted"><em>@Localizer["NoneOwns"]</em></span>
-                }
-            </p>
-            @{
-                string badgeClass = (Model.Status ?? "").ToUpper() switch
-                {
-                    "STARTED" or "RUNNING" => "bg-success", // Green
-                    "STOPPED" => "bg-danger",               // Red
-                    "UNKNOWN" => "bg-warning text-dark",    // Yellow
-                    _ => "bg-secondary"                     // Gray (Fallback for anything else)
-                };                     
-            }
 
-            <p><strong>@Localizer["State"]:</strong> 
-                @if (Model.Status.ToLower() == "started" || Model.Status.ToLower() == "running")
-                {
-                    <span class="badge @badgeClass mb-2">@Localizer["StartedState"]</span>
-                    <br/>
-                }
-                else if(Model.Status.ToLower() == "stopped")
-                {
-                    <span class="badge @badgeClass mb-2">@Localizer["StoppedState"]</span>
-                    <br/>
-                }
-                else
-                {
-                    <span class="badge @badgeClass mb-2">@Localizer["UnknownState"]</span>
-                    <br/>
-                }
-            </p>
-            
-            @if (!string.IsNullOrEmpty(Model.Description))
-            {
-                <p><strong>@Localizer["DescriptionLab"]:</strong> @Model.Description</p>
-            }
-        </div>
-        
+    <hr class="mb-4" />
+
+    @* Informační karty (Obecné informace + Specifikace platformy) *@
+    <div class="row g-4 mb-4">
         <div class="col-md-6">
-            <h4>@Localizer["PlatformSpecifics"]</h4>
-            @* Zde se automaticky vypíše Path (pro EVE) nebo LinkCount (pro CML) atd. *@
-            @if (Model.Metadata != null && Model.Metadata.Any())
-            {
-                <ul class="list-unstyled">
-                    @foreach (var meta in Model.Metadata)
+            <div class="card shadow-sm h-100">
+                <div class="card-header py-2">
+                    <h5 class="card-title mb-0">@Localizer["GeneralDetails"]</h5>
+                </div>
+                <ul class="list-group list-group-flush">
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <span class="text-muted">@Localizer["LabName"]</span>
+                        <span class="fw-semibold">@Model.Name</span>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <span class="text-muted">@Localizer["LabId"]</span>
+                        <code class="small">@Model.Id</code>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <span class="text-muted">@Localizer["LabOwners"]</span>
+                        <span>
+                            @if (owners != null && owners.Any())
+                            {
+                                @foreach (var owner in owners)
+                                {
+                                    <span class="badge bg-secondary me-1">@owner</span>
+                                }
+                            }
+                            else
+                            {
+                                <span class="text-muted fst-italic">@Localizer["NoneOwns"]</span>
+                            }
+                        </span>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <span class="text-muted">@Localizer["State"]</span>
+                        <span class="badge @badgeClass">@statusText</span>
+                    </li>
+                    @if (!string.IsNullOrEmpty(Model.Description))
                     {
-                        <li><strong>@meta.Key:</strong> @meta.Value</li>
+                        <li class="list-group-item">
+                            <div class="text-muted small mb-1">@Localizer["DescriptionLab"]</div>
+                            <div>@Model.Description</div>
+                        </li>
                     }
                 </ul>
-            }
+            </div>
+        </div>
+
+        <div class="col-md-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header py-2">
+                    <h5 class="card-title mb-0">@Localizer["PlatformSpecifics"]</h5>
+                </div>
+                @if (Model.Metadata != null && Model.Metadata.Any())
+                {
+                    <ul class="list-group list-group-flush">
+                        @foreach (var meta in Model.Metadata)
+                        {
+                            <li class="list-group-item d-flex justify-content-between align-items-center">
+                                <span class="text-muted">@meta.Key</span>
+                                <span class="fw-semibold">@meta.Value</span>
+                            </li>
+                        }
+                    </ul>
+                }
+                else
+                {
+                    <div class="card-body text-muted fst-italic">
+                        —
+                    </div>
+                }
+            </div>
         </div>
     </div>
-    
-    @* Akční tlačítka - Všechny přesměrovány na PlatformController *@
-    <form method="post">    
-        <div class="mb-3">
-            <div class="btn-group mb-2" role="group">
-                @if (ViewBag.UserOwn == true || User.IsInRole("Admin"))
-                {
-                    <button type="submit" class="btn btn-info"
-                            formaction="@Url.Action("LabNodeList", "Platform", new { serverId = ViewBag.ServerId, labId = Model.Id })">
-                        <i class="bi bi-diagram-3"></i> @Localizer["ShowNodes"]
-                    </button>
-                }
-            </div>
-        </div>
 
-        <div class="mb-3">
-           
-            <div class="btn-group mb-2" role="group">  
-                @if (ViewBag.UserOwn == true || User.IsInRole("Admin"))
-                {
-                <button type="submit" class="btn btn-primary"
-                        formaction="@Url.Action("MakeBackup", "Backup", new { serverId = ViewBag.ServerId, labId = Model.Id, serverType = ViewBag.PlatformName, fromServer = true })">
-                    <i class="bi bi-cloud-arrow-up"></i> @Localizer["BackupLab"]
-                </button>
-                <button type="submit" class="btn btn-primary"
-                        formaction="@Url.Action("DownloadLab", "Platform", new { serverId = ViewBag.ServerId, labId = Model.Id })">
-                    <i class="bi bi-download"></i> @Localizer["DownloadLab"]
-                </button>
-                }
-                @if (ViewBag.UserOwn == true || User.IsInRole("Admin") || ViewBag.Owned == false)
-                {
-                <button type="submit" class="btn btn-primary"
-                        formaction="@Url.Action("Create", "Reservation", new { selectedServer = ViewBag.ServerId, labId = Model.Id })">
-                    <i class="bi bi-calendar-check"></i> @Localizer["ReserveLab"]
-                </button>
-                }
-                
-                @if (ViewBag.MainOwner == true || User.IsInRole("Admin"))
-                {
-                    <button type="button" class="btn btn-primary"
-                            data-bs-toggle="modal" data-bs-target="#manageCollaboratorsModal">
-                        <i class="bi bi-person-x"></i> @Localizer["ManageCollaborators"]
-                    </button>
-                }
-                @* Vlastnictví laboratoře *@
-                @if (ViewBag.Owned == false)
-                {
-                    <button type="submit" class="btn btn-primary"
-                            formaction="@Url.Action("OwnLab", "User", new { serverId = ViewBag.ServerId, labId = Model.Id })">
-                        <i class="bi bi-person-plus"></i> @Localizer["OwnLab"]
-                    </button>
-                }
-            </div>
-        </div>
+    @* Ovládací lišta (Akční tlačítka pod informacemi o laboratoři) *@
+    <div class="card shadow-sm mb-4">
+        <div class="card-body py-3">
+            <form method="post" class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
+                @* Levá skupina: Řízení běhu a uzly *@
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    @if (ViewBag.UserOwn == true || User.IsInRole("Admin") || ViewBag.HasActiveReservation == true)
+                    {
+                        <button type="submit" class="btn btn-success"
+                                formaction="@Url.Action("StartLab", "Platform", new { serverId = ViewBag.ServerId, labId = Model.Id })">
+                            <i class="bi bi-play-circle me-1"></i> @Localizer["StartLab"]
+                        </button>
+                        <button type="submit" class="btn btn-warning text-dark"
+                                formaction="@Url.Action("StopLab", "Platform", new { serverId = ViewBag.ServerId, labId = Model.Id })">
+                            <i class="bi bi-stop-circle me-1"></i> @Localizer["StopLab"]
+                        </button>
+                    }
 
-        @* Pokud uživatel laboratoř vlastní, je admin, nebo má na ni aktivní rezervaci, může s ní manipulovat *@
-        @if (ViewBag.UserOwn == true || User.IsInRole("Admin") || ViewBag.HasActiveReservation == true)
-        {
-            <div class="mb-3">
-                <div class="btn-group mb-2" role="group">
-                    <button type="submit" class="btn btn-success"
-                            formaction="@Url.Action("StartLab", "Platform", new { serverId = ViewBag.ServerId, labId = Model.Id })">
-                        <i class="bi bi-play-circle"></i> @Localizer["StartLab"]
-                    </button>
-                    <button type="submit" class="btn btn-warning"
-                            formaction="@Url.Action("StopLab", "Platform", new { serverId = ViewBag.ServerId, labId = Model.Id })">
-                        <i class="bi bi-stop-circle"></i> @Localizer["StopLab"]
+                    @if (ViewBag.UserOwn == true || User.IsInRole("Admin"))
+                    {
+                        <button type="submit" class="btn btn-info text-dark"
+                                formaction="@Url.Action("LabNodeList", "Platform", new { serverId = ViewBag.ServerId, labId = Model.Id })">
+                            <i class="bi bi-diagram-3 me-1"></i> @Localizer["ShowNodes"]
+                        </button>
+                    }
+                </div>
+
+                @* Střední/pravá skupina: Rezervace, zálohy, vlastnictví a správa *@
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    @if (ViewBag.UserOwn == true || User.IsInRole("Admin") || ViewBag.Owned == false)
+                    {
+                        <button type="submit" class="btn btn-primary"
+                                formaction="@Url.Action("Create", "Reservation", new { selectedServer = ViewBag.ServerId, labId = Model.Id })">
+                            <i class="bi bi-calendar-check me-1"></i> @Localizer["ReserveLab"]
+                        </button>
+                    }
+
+                    @if (ViewBag.UserOwn == true || User.IsInRole("Admin"))
+                    {
+                        <button type="submit" class="btn btn-outline-primary"
+                                formaction="@Url.Action("MakeBackup", "Backup", new { serverId = ViewBag.ServerId, labId = Model.Id, serverType = ViewBag.PlatformName, fromServer = true })">
+                            <i class="bi bi-cloud-arrow-up me-1"></i> @Localizer["BackupLab"]
+                        </button>
+                        <button type="submit" class="btn btn-outline-primary"
+                                formaction="@Url.Action("DownloadLab", "Platform", new { serverId = ViewBag.ServerId, labId = Model.Id })">
+                            <i class="bi bi-download me-1"></i> @Localizer["DownloadLab"]
+                        </button>
+                    }
+
+                    @if (ViewBag.MainOwner == true || User.IsInRole("Admin"))
+                    {
+                        <button type="button" class="btn btn-outline-secondary"
+                                data-bs-toggle="modal" data-bs-target="#manageCollaboratorsModal">
+                            <i class="bi bi-people me-1"></i> @Localizer["ManageCollaborators"]
+                        </button>
+                    }
+
+                    @if (ViewBag.Owned == false)
+                    {
+                        <button type="submit" class="btn btn-outline-success"
+                                formaction="@Url.Action("OwnLab", "User", new { serverId = ViewBag.ServerId, labId = Model.Id })">
+                            <i class="bi bi-person-plus me-1"></i> @Localizer["OwnLab"]
+                        </button>
+                    }
+
+                    @if (User.IsInRole("Admin"))
+                    {
+                        <button type="submit" class="btn btn-outline-danger ms-md-2"
+                                formaction="@Url.Action("DeleteLab", "Platform", new { serverId = ViewBag.ServerId, labId = Model.Id })"
+                                data-confirm="@Localizer["DeleteConfirmLab"]"
+                                onclick="return confirm(this.getAttribute('data-confirm'));">
+                            <i class="bi bi-trash me-1"></i> @Localizer["DeleteLab"]
+                        </button>
+                    }
+                </div>
+            </form>
+        </div>
+    </div>
+
+    @* Náhled topologie vygenerovaný čistě v C# / Razor s možností skrytí přes Bootstrap Collapse *@
+    @if (Model.Topology != null && Model.Topology.Nodes.Any())
+    {
+        <div class="card shadow-sm mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center py-2">
+                <h5 class="card-title mb-0">@Localizer["TopologyPreview"]</h5>
+                <div class="d-flex align-items-center gap-2">
+                    <div class="btn-group btn-group-sm" role="group">
+                        <button type="button" class="btn btn-outline-secondary" onclick="zoomTopology(25)">
+                            <i class="bi bi-zoom-in"></i>
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary" onclick="zoomTopology(-25)">
+                            <i class="bi bi-zoom-out"></i>
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary" onclick="zoomTopology(0)">
+                            100%
+                        </button>
+                    </div>
+                    <button class="btn btn-sm btn-outline-secondary"
+                            type="button"
+                            data-bs-toggle="collapse"
+                            data-bs-target="#topologyPreviewCollapse"
+                            aria-expanded="true"
+                            aria-controls="topologyPreviewCollapse">
+                        <i class="bi bi-arrows-collapse me-1"></i>Zobrazit / Skrýt
                     </button>
                 </div>
             </div>
-        }
 
-        @* Práva pouze pro Admina *@
-        @if (User.IsInRole("Admin"))
-        {
-            <div class="mb-3">
-                <button type="submit" class="btn btn-danger"
-                        formaction="@Url.Action("DeleteLab", "Platform", new { serverId = ViewBag.ServerId, labId = Model.Id })"
-                        data-confirm="@Localizer["DeleteConfirmLab"]"
-                        onclick="return confirm(this.getAttribute('data-confirm'));">
-                    <i class="bi bi-trash"></i> @Localizer["DeleteLab"]
-                </button>
+            <div class="collapse show" id="topologyPreviewCollapse">
+                <div class="card-body p-2" style="background-color: #1e293b; overflow: auto; max-height: 480px; border-bottom-left-radius: 0.375rem; border-bottom-right-radius: 0.375rem;">
+                    <svg id="topologySvg"
+                         width="100%"
+                         height="440"
+                         viewBox="@Model.Topology.ViewBox"
+                         xmlns="http://www.w3.org/2000/svg"
+                         style="display: block; width: 100%; height: 440px; background-image: radial-gradient(#334155 1px, transparent 1px); background-size: 22px 22px;">
+
+                        @* 1. Spoje (kabely) mezi uzly *@
+                        @foreach (var link in Model.Topology.Links)
+                        {
+                            <g>
+                                <line x1="@link.X1" y1="@link.Y1"
+                                      x2="@link.X2" y2="@link.Y2"
+                                      stroke="#94a3b8" stroke-width="2.2" />
+
+                                @if (!string.IsNullOrEmpty(link.SourceInterfaceLabel))
+                                {
+                                    <g>
+                                        <text x="@link.SourceLabelX" y="@(link.SourceLabelY - 6)"
+                                              text-anchor="middle" fill="#cbd5e1"
+                                              font-size="10" font-family="monospace" font-weight="bold">
+                                            @link.SourceInterfaceLabel
+                                        </text>
+                                    </g>
+                                }
+
+                                @if (!string.IsNullOrEmpty(link.TargetInterfaceLabel))
+                                {
+                                    <g>
+                                        <text x="@link.TargetLabelX" y="@(link.TargetLabelY - 6)"
+                                              text-anchor="middle" fill="#cbd5e1"
+                                              font-size="10" font-family="monospace" font-weight="bold">
+                                            @link.TargetInterfaceLabel
+                                        </text>
+                                    </g>
+                                }
+                            </g>
+                        }
+
+                        @* 2. Uzly (zařízení) na souřadnicích X, Y *@
+                        @foreach (var node in Model.Topology.Nodes)
+                        {
+                            <g transform="translate(@node.X, @node.Y)">
+                                <title>@node.Label (@node.NodeDefinition) - @node.State</title>
+
+                                @if (node.Category == "switch")
+                                {
+                                    <rect x="-22" y="-18" width="44" height="36" rx="6"
+                                          fill="@node.Color" stroke="#e2e8f0" stroke-width="2" />
+                                }
+                                else if (node.Category == "network")
+                                {
+                                    <rect x="-24" y="-16" width="48" height="32" rx="14"
+                                          fill="@node.Color" stroke="#e2e8f0" stroke-width="2" />
+                                }
+                                else if (node.Category == "firewall" || node.Category == "host")
+                                {
+                                    <rect x="-20" y="-20" width="40" height="40" rx="6"
+                                          fill="@node.Color" stroke="#e2e8f0" stroke-width="2" />
+                                }
+                                else
+                                {
+                                    <circle r="22" fill="@node.Color" stroke="#e2e8f0" stroke-width="2" />
+                                }
+
+                                @* Zkratka typu uvnitř ikony *@
+                                <text x="0" y="4" text-anchor="middle" fill="#ffffff"
+                                      font-size="10" font-family="sans-serif" font-weight="bold">
+                                    @(node.Category.ToUpperInvariant() switch
+                                    {
+                                        "SWITCH" => "SW",
+                                        "FIREWALL" => "FW",
+                                        "CLOUD" => "EXT",
+                                        "NETWORK" => "NET",
+                                        "HOST" => "PC",
+                                        _ => "R"
+                                    })
+                                </text>
+
+                                @* Barevná tečka stavu (zelená = běží, červená = vypnuto; u pasivních sítí se nezobrazuje) *@
+                                @if (!string.IsNullOrEmpty(node.StatusColor))
+                                {
+                                    <circle cx="16" cy="-16" r="6"
+                                            fill="@node.StatusColor" stroke="#0f172a" stroke-width="2" />
+                                }
+
+                                @* Název uzlu a typ šablony pod ikonou *@
+                                <text x="0" y="38" text-anchor="middle" fill="#f8fafc"
+                                      font-size="12" font-family="sans-serif" font-weight="bold">
+                                    @node.Label
+                                </text>
+                                <text x="0" y="52" text-anchor="middle" fill="#94a3b8"
+                                      font-size="10" font-family="sans-serif">
+                                    @node.NodeDefinition
+                                </text>
+                            </g>
+                        }
+                    </svg>
+                </div>
             </div>
-        }
-    </form>
+        </div>
+    }
 }
 
 <partial name="ManageCollaboratorModal" model="Model" />
 
 @section Scripts {
     <script>
+        let topoZoom = 100;
+        function zoomTopology(step) {
+            topoZoom = step === 0 ? 100 : Math.min(250, Math.max(75, topoZoom + step));
+            const svg = document.getElementById('topologySvg');
+            if (svg) {
+                svg.style.width = topoZoom + '%';
+                svg.style.height = (4.4 * topoZoom) + 'px';
+            }
+        }
+
         setInterval(async function () {
             try {
                 const response = await fetch('@Url.Action("CheckServerStatus", "Platform", new { serverId = ViewBag.ServerId })');
@@ -193,4 +350,3 @@ else
         }, 15000);
     </script>
 }
-
